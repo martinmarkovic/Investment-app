@@ -1,11 +1,22 @@
 import pandas as pd
 import yfinance as yf
+import urllib as urllib
 
 
 def fetch_write_financial_data(conn):
-    table = pd.read_html("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies")[0]
+    #table = pd.read_html("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies")[0]
+    # Add User-Agent header to avoid 403 Forbidden error
+    url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+    
+    req = urllib.request.Request(url)
+    req.add_header('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36')
+    with urllib.request.urlopen(req) as response:
+        table = pd.read_html(response.read())[0]
+
     tickers = table[~table["Symbol"].str.contains(r"\.")]["Symbol"].tolist()
     batch_size = 503
+
+
 
     def quant_data(tickers) -> pd.DataFrame:
         all_data = []

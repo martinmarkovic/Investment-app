@@ -1,0 +1,40 @@
+============================================================
+DEBUG DATA PULL - 10 STOCKS ONLY
+============================================================
+
+[1/5] Connecting to database...
+  OK - Connected
+
+[2/5] Fetching S&P 500 list from Wikipedia...
+  OK - Got 10 tickers: ['MMM', 'AOS', 'ABT', 'ABBV', 'ACN', 'ADBE', 'AMD', 'AES', 'AFL', 'A']
+
+[3/5] Downloading price data (30-60 seconds)...
+  OK - Downloaded data shape: (251, 50)
+  OK - Transformed to 2510 rows
+  OK - Saved to 'stock_data' table
+
+[4/5] Downloading company information...
+  [1/10] MMM... OK
+  [2/10] AOS... OK
+  [3/10] ABT... OK
+  [4/10] ABBV... OK
+  [5/10] ACN... OK
+  [6/10] ADBE... OK
+  [7/10] AMD... OK
+  [8/10] AES... OK
+  [9/10] AFL... OK
+  [10/10] A... OK
+  OK - Saved 10 company records
+
+[5/5] Calculating technical indicators...
+Processed and stored data in ticker_data
+Processed and stored data in sector_data
+Processed and stored data in subsector_data
+Created combined view: combined_stock_data
+  OK - Indicators calculated
+
+============================================================
+[SUCCESS] DATABASE SETUP COMPLETE!
+============================================================
+
+Run: python check_db.py
