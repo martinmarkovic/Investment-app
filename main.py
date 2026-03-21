@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import select
 from typing import List, Optional, Union
 import datetime
@@ -10,12 +11,25 @@ import sqlite3
 from backend.data_pull import fetch_write_financial_data
 from backend.data_manipulation import process_stock_data
 from backend.models import StockData, CompanyInfo, StockGroupings, SearchResult
-from backend.database import database, CombinedStockData
+from backend.database import database, CombinedStockData, SessionLocal, TrackedAsset, HourlyOHLCV
+from backend.ohlcv_service import sync_asset_hourly_ohlcv
 from queries import load_bullish_groups
 import re
 from collections import defaultdict
 import json
 import fakeredis
+
+
+class AssetCreate(BaseModel):
+    symbol: str
+    type: str
+    base: str
+    quote: str
+    is_default: Optional[bool] = False
+
+
+class SyncRequest(BaseModel):
+    symbols: Optional[List[str]] = None
 
 
 def safe_convert(value: Union[str, int, float], target_type: type):
@@ -284,6 +298,88 @@ async def search_companies(query: str):
     )  # Cache for 1 hour
 
     return search_results
+
+
+@app.get("/api/assets")
+def list_assets():
+    db = SessionLocal()
+    try:
+        assets = db.query(TrackedAsset).all()
+        return [
+            {
+                "id": a.id,
+                "symbol": a.symbol,
+                "type": a.type,
+                "base": a.base,
+                "quote": a.quote,
+                "source": a.source,
+                "is_default": a.is_default,
+            }
+            for a in assets
+        ]
+    finally:
+        db.close()
+
+
+@app.post("/api/assets", status_code=201)
+def create_asset(payload: AssetCreate):
+    db = SessionLocal()
+    try:
+        existing = db.query(TrackedAsset).filter(TrackedAsset.symbol == payload.symbol).first()
+        if existing:
+            raise HTTPException(status_code=409, detail=f"Asset '{payload.symbol}' already exists.")
+        asset = TrackedAsset(
+            symbol=payload.symbol,
+            type=payload.type,
+            base=payload.base,
+            quote=payload.quote,
+            source="yfinance",
+            is_default=payload.is_default or False,
+        )
+        db.add(asset)
+        db.commit()
+        db.refresh(asset)
+        return {
+            "id": asset.id,
+            "symbol": asset.symbol,
+            "type": asset.type,
+            "base": asset.base,
+            "quote": asset.quote,
+            "source": asset.source,
+            "is_default": asset.is_default,
+        }
+    finally:
+        db.close()
+
+
+@app.post("/api/ohlcv/sync")
+def sync_ohlcv(payload: SyncRequest = None):
+    db = SessionLocal()
+    try:
+        if payload and payload.symbols:
+            assets = db.query(TrackedAsset).filter(TrackedAsset.symbol.in_(payload.symbols)).all()
+            found_symbols = {a.symbol for a in assets}
+            for sym in payload.symbols:
+                if sym not in found_symbols:
+                    new_asset = TrackedAsset(
+                        symbol=sym, type="crypto", base=sym.split("-")[0] if "-" in sym else sym,
+                        quote="USD", source="yfinance", is_default=False
+                    )
+                    db.add(new_asset)
+                    db.commit()
+                    db.refresh(new_asset)
+                    assets.append(new_asset)
+        else:
+            assets = db.query(TrackedAsset).filter(TrackedAsset.is_default == True).all()
+
+        results = []
+        for asset in assets:
+            result = sync_asset_hourly_ohlcv(db, asset)
+            results.append(result)
+
+        return {"results": results}
+    finally:
+        db.close()
 
 
 @app.get("/{full_path:path}", response_class=HTMLResponse)

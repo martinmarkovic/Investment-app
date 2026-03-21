@@ -1,15 +1,19 @@
+from datetime import datetime
 from sqlalchemy import (
     create_engine,
     Column,
     Integer,
     String,
     Float,
+    Boolean,
     DateTime,
+    ForeignKey,
+    UniqueConstraint,
     func,
     select,
 )
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import sessionmaker, relationship
 from databases import Database
 
 SQLALCHEMY_DATABASE_URL = "sqlite:///./stock_data.db"
@@ -95,3 +99,34 @@ async def paginate(query, page: int, page_size: int):
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size,
     }
+
+
+class TrackedAsset(Base):
+    __tablename__ = "tracked_assets"
+    id = Column(Integer, primary_key=True, index=True)
+    symbol = Column(String, unique=True, index=True, nullable=False)
+    type = Column(String, nullable=False)   # 'crypto', 'index', 'metal', 'stock'
+    base = Column(String, nullable=False)
+    quote = Column(String, nullable=False)
+    source = Column(String, default="yfinance")
+    is_default = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    ohlcv_records = relationship("HourlyOHLCV", back_populates="asset")
+
+
+class HourlyOHLCV(Base):
+    __tablename__ = "hourly_ohlcv"
+    id = Column(Integer, primary_key=True, index=True)
+    asset_id = Column(Integer, ForeignKey("tracked_assets.id"), index=True, nullable=False)
+    timestamp = Column(DateTime, index=True, nullable=False)
+    open = Column(Float)
+    high = Column(Float)
+    low = Column(Float)
+    close = Column(Float)
+    volume = Column(Float)
+    asset = relationship("TrackedAsset", back_populates="ohlcv_records")
+    __table_args__ = (UniqueConstraint("asset_id", "timestamp", name="uq_asset_timestamp"),)
+
+
+def get_session():
+    return SessionLocal()
