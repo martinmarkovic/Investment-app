@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import StockChart from '../components/StockChart';
 import SearchBar from '../components/SearchBar';
 import { metricsList, groupedMetrics } from '../metricsList';
@@ -122,19 +122,10 @@ const CompanyPage = () => {
 
   return (
     <div className="company-page">
-      <div style={{
-        display: 'flex', gap: '1rem', padding: '0.6rem 2rem',
-        backgroundColor: '#1a1a1a', borderBottom: '1px solid #333',
-        fontSize: '0.85rem',
-      }}>
-        <Link to="/" style={{ color: '#a0a0a0', textDecoration: 'none' }}>← Home</Link>
-        <Link to="/assets" style={{ color: '#a0a0a0', textDecoration: 'none' }}>Assets ↗</Link>
-      </div>
       <header className="company-header">
         <h1>{companyInfo.FullName} ({ticker})</h1>
         <div className="header-controls">
           <SearchBar />
-          <Link to="/" className="back-button">Back to Home</Link>
         </div>
       </header>
       <div className="company-content">
