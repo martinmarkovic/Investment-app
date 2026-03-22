@@ -2,6 +2,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import StockChart from '../components/StockChart';
 import SearchBar from '../components/SearchBar';
+import OHLCVMiniChart from '../components/OHLCVMiniChart';
 import '../styles.css';
 import { metricsList, groupedMetrics } from '../metricsList';
 
@@ -40,6 +41,7 @@ const HomePage = () => {
   const [selectedTickers, setSelectedTickers] = useState(defaultTickers);
   const [selectedGroup, setSelectedGroup] = useState('default');
   const [isHovering, setIsHovering] = useState(false);
+  const [defaultAssets, setDefaultAssets] = useState([]);
 
   const fetchGroupings = useCallback(async () => {
     try {
@@ -54,6 +56,13 @@ const HomePage = () => {
   useEffect(() => {
     fetchGroupings();
   }, [fetchGroupings]);
+
+  useEffect(() => {
+    fetch('/api/assets')
+      .then(r => r.json())
+      .then(data => setDefaultAssets(data.filter(a => a.is_default)))
+      .catch(() => {});
+  }, []);
 
   const setDateRange = useCallback((days) => {
     const end = new Date();
@@ -141,6 +150,20 @@ const HomePage = () => {
       <header className="header">
         <h1 className="header-title">Stock Indicators</h1>
         <div className="header-controls">
+          <Link
+            to="/assets"
+            style={{
+              color: '#a0a0a0',
+              textDecoration: 'none',
+              fontSize: '0.85rem',
+              padding: '0.4rem 0.75rem',
+              borderRadius: '4px',
+              border: '1px solid #333',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Assets ↗
+          </Link>
           <select
             className="group-selector"
             value={selectedGroup}
@@ -240,6 +263,17 @@ const HomePage = () => {
           ))}
         </div>
       </div>
+
+      {defaultAssets.length > 0 && (
+        <div className="ohlcv-section">
+          <h2 className="ohlcv-section-title">Tracked Assets — Hourly</h2>
+          <div className="ohlcv-grid">
+            {defaultAssets.map(asset => (
+              <OHLCVMiniChart key={asset.symbol} symbol={asset.symbol} type={asset.type} />
+            ))}
+          </div>
+        </div>
+      )}
 
       {sidebarVisible && <div className="backdrop" onClick={handleBackdropClick} />}
     </div>

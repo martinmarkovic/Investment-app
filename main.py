@@ -1,67 +1,21 @@
-from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel
-from sqlalchemy import select
-from typing import List, Optional, Union
-import datetime
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 import os
-import sqlite3
-from backend.data_pull import fetch_write_financial_data
-from backend.data_manipulation import process_stock_data
-from backend.models import StockData, CompanyInfo, StockGroupings, SearchResult
-from backend.database import database, CombinedStockData, SessionLocal, TrackedAsset, HourlyOHLCV
-from backend.ohlcv_service import sync_asset_hourly_ohlcv
-from queries import load_bullish_groups
-import re
-from collections import defaultdict
-import json
-import fakeredis
 
+from backend.database import database
+from backend.services.cache import cache_close
+from backend.routers.stocks import router as stocks_router, build_search_index
+from backend.routers.assets import router as assets_router
+from backend.routers.market_data import router as market_data_router
+from backend.routers.portfolio import router as portfolio_router
+from backend.routers.trading import router as trading_router
+from backend.routers.strategies import router as strategies_router
 
-class AssetCreate(BaseModel):
-    symbol: str
-    type: str
-    base: str
-    quote: str
-    is_default: Optional[bool] = False
-
-
-class SyncRequest(BaseModel):
-    symbols: Optional[List[str]] = None
-
-
-def safe_convert(value: Union[str, int, float], target_type: type):
-    if value == "N/A" or value is None:
-        return None
-    try:
-        return target_type(value)
-    except (ValueError, TypeError):
-        return None
-
-
-app = FastAPI()
+app = FastAPI(title="Investment App", version="1.3.0")
 
 app.mount("/static", StaticFiles(directory="frontend/build/static"), name="static")
-
-redis = None
-
-prefix_index = defaultdict(set)
-
-
-@app.get("/refresh_data")
-def refresh_data():
-    conn = sqlite3.connect("stock_data.db")
-    fetch_write_financial_data(conn)
-    process_stock_data(conn)
-
-
-@app.get("/", response_class=HTMLResponse)
-async def serve_react_app():
-    with open(os.path.join("frontend/build", "index.html")) as f:
-        return f.read()
-
 
 origins = [
     "http://localhost:8000",
@@ -78,308 +32,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(stocks_router)
+app.include_router(assets_router)
+app.include_router(market_data_router)
+app.include_router(portfolio_router)
+app.include_router(trading_router)
+app.include_router(strategies_router)
+
 
 @app.on_event("startup")
 async def startup():
-    global redis
     await database.connect()
-    redis = fakeredis.FakeRedis()
     await build_search_index()
-
-
-async def build_search_index():
-    query = select(CombinedStockData.Ticker, CombinedStockData.FullName)
-    results = await database.fetch_all(query)
-
-    for result in results:
-        ticker = result["Ticker"]
-        full_name = result["FullName"]
-
-        for i in range(1, len(ticker) + 1):
-            prefix = ticker[:i].lower()
-            prefix_index[prefix].add((ticker, full_name))
-
-        words = re.findall(r"\w+", full_name.lower())
-        for word in words:
-            for i in range(1, len(word) + 1):
-                prefix = word[:i]
-                prefix_index[prefix].add((ticker, full_name))
 
 
 @app.on_event("shutdown")
 async def shutdown():
     await database.disconnect()
-    redis.close()
+    cache_close()
 
 
-@app.get("/stock/{ticker}", response_model=List[StockData])
-async def get_stock_data(
-    ticker: str,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
-    metrics: Optional[List[str]] = Query(None),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(100, ge=1, le=1000),
-):
-    cache_key = f"stock_data:{ticker}:{start_date}:{end_date}:{page}:{page_size}"
-    cached_data = redis.get(cache_key)
-
-    if cached_data:
-        return json.loads(cached_data)
-
-    selected_metrics = [
-        CombinedStockData.Date,
-        CombinedStockData.Ticker,
-        CombinedStockData.Ticker_Open,
-        CombinedStockData.Ticker_Close,
-        CombinedStockData.Ticker_High,
-        CombinedStockData.Ticker_Low,
-        CombinedStockData.Ticker_Volume,
-        CombinedStockData.Ticker_SMA_10,
-        CombinedStockData.Ticker_EMA_10,
-        CombinedStockData.Ticker_SMA_30,
-        CombinedStockData.Ticker_EMA_30,
-        CombinedStockData.Ticker_RSI,
-        CombinedStockData.Ticker_Stochastic_K,
-        CombinedStockData.Ticker_Stochastic_D,
-        CombinedStockData.Ticker_MACD,
-        CombinedStockData.Ticker_MACD_Signal,
-        CombinedStockData.Ticker_MACD_Diff,
-        CombinedStockData.Ticker_TSI,
-        CombinedStockData.Ticker_UO,
-        CombinedStockData.Ticker_ROC,
-        CombinedStockData.Ticker_Williams_R,
-        CombinedStockData.Ticker_Bollinger_High,
-        CombinedStockData.Ticker_Bollinger_Low,
-        CombinedStockData.Ticker_Bollinger_Mid,
-        CombinedStockData.Ticker_Bollinger_PBand,
-        CombinedStockData.Ticker_Bollinger_WBand,
-        CombinedStockData.Ticker_On_Balance_Volume,
-        CombinedStockData.Ticker_Chaikin_MF,
-        CombinedStockData.Ticker_Force_Index,
-        CombinedStockData.Ticker_MFI,
-    ]
-
-    query = select(*selected_metrics).where(CombinedStockData.Ticker == ticker)
-
-    if start_date:
-        start_date_obj = datetime.datetime.strptime(start_date, "%Y-%m-%d")
-        query = query.where(CombinedStockData.Date >= start_date_obj)
-    if end_date:
-        end_date_obj = datetime.datetime.strptime(end_date, "%Y-%m-%d")
-        query = query.where(CombinedStockData.Date <= end_date_obj)
-
-    query = query.order_by(CombinedStockData.Date.desc())
-    result = await database.fetch_all(query)
-
-    stock_data = [
-        StockData(
-            Date=record["Date"].strftime("%Y-%m-%d"),
-            **{k: record[k] for k in record.keys() if k != "Date"},
-        )
-        for record in result
-    ]
-
-    redis.set(
-        cache_key, json.dumps([sd.dict() for sd in stock_data]), ex=3600
-    )  # Cache for 1 hour
-
-    return stock_data
-
-
-@app.get("/company/{ticker}", response_model=CompanyInfo)
-async def get_company_info(ticker: str):
-    cache_key = f"company_info:{ticker}"
-    cached_data = redis.get(cache_key)
-
-    if cached_data:
-        return CompanyInfo(**json.loads(cached_data))
-
-    query = select(
-        CombinedStockData.Ticker,
-        CombinedStockData.FullName,
-        CombinedStockData.Sector,
-        CombinedStockData.Subsector,
-        CombinedStockData.MarketCap,
-        CombinedStockData.Country,
-        CombinedStockData.Website,
-        CombinedStockData.Description,
-        CombinedStockData.CEO,
-        CombinedStockData.Employees,
-        CombinedStockData.City,
-        CombinedStockData.State,
-        CombinedStockData.Zip,
-        CombinedStockData.Address,
-        CombinedStockData.Phone,
-        CombinedStockData.Exchange,
-        CombinedStockData.Currency,
-        CombinedStockData.QuoteType,
-        CombinedStockData.ShortName,
-        CombinedStockData.Price,
-        CombinedStockData.DividendRate,
-        CombinedStockData.DividendYield,
-        CombinedStockData.PayoutRatio,
-        CombinedStockData.Beta,
-        CombinedStockData.PE,
-        CombinedStockData.EPS,
-        CombinedStockData.Revenue,
-        CombinedStockData.GrossProfit,
-        CombinedStockData.FreeCashFlow,
-    ).where(CombinedStockData.Ticker == ticker)
-
-    result = await database.fetch_one(query)
-    if not result:
-        raise HTTPException(status_code=404, detail="Company not found")
-
-    company_data = dict(result)
-    for key, value in company_data.items():
-        if key in ["MarketCap", "Employees", "Revenue", "GrossProfit", "FreeCashFlow"]:
-            company_data[key] = safe_convert(value, int)
-        elif key in [
-            "Price",
-            "DividendRate",
-            "DividendYield",
-            "PayoutRatio",
-            "Beta",
-            "PE",
-            "EPS",
-        ]:
-            company_data[key] = safe_convert(value, float)
-
-    redis.set(cache_key, json.dumps(company_data), ex=600)  # Cache for 10 minutes
-
-    return CompanyInfo(**company_data)
-
-
-@app.get("/groupings", response_model=StockGroupings)
-async def get_stock_groupings():
-    return load_bullish_groups()
-
-
-@app.get("/search", response_model=List[SearchResult])
-async def search_companies(query: str):
-    cache_key = f"search:{query}"
-    cached_data = redis.get(cache_key)
-
-    if cached_data:
-        return json.loads(cached_data)
-
-    query = query.lower()
-    results = set()
-
-    for prefix, items in prefix_index.items():
-        if prefix.startswith(query):
-            results.update(items)
-
-    filtered_results = [
-        (ticker, full_name)
-        for ticker, full_name in results
-        if query in ticker.lower() or query in full_name.lower()
-    ]
-
-    sorted_results = sorted(
-        filtered_results,
-        key=lambda x: (
-            x[0].lower().startswith(query),
-            x[1].lower().startswith(query),
-            len(x[0]),
-            x[0].lower(),
-            x[1].lower(),
-        ),
-    )[:5]
-
-    search_results = [
-        SearchResult(ticker=ticker, name=full_name)
-        for ticker, full_name in sorted_results
-    ]
-
-    redis.set(
-        cache_key, json.dumps([sr.dict() for sr in search_results]), ex=3600
-    )  # Cache for 1 hour
-
-    return search_results
-
-
-@app.get("/api/assets")
-def list_assets():
-    db = SessionLocal()
-    try:
-        assets = db.query(TrackedAsset).all()
-        return [
-            {
-                "id": a.id,
-                "symbol": a.symbol,
-                "type": a.type,
-                "base": a.base,
-                "quote": a.quote,
-                "source": a.source,
-                "is_default": a.is_default,
-            }
-            for a in assets
-        ]
-    finally:
-        db.close()
-
-
-@app.post("/api/assets", status_code=201)
-def create_asset(payload: AssetCreate):
-    db = SessionLocal()
-    try:
-        existing = db.query(TrackedAsset).filter(TrackedAsset.symbol == payload.symbol).first()
-        if existing:
-            raise HTTPException(status_code=409, detail=f"Asset '{payload.symbol}' already exists.")
-        asset = TrackedAsset(
-            symbol=payload.symbol,
-            type=payload.type,
-            base=payload.base,
-            quote=payload.quote,
-            source="yfinance",
-            is_default=payload.is_default or False,
-        )
-        db.add(asset)
-        db.commit()
-        db.refresh(asset)
-        return {
-            "id": asset.id,
-            "symbol": asset.symbol,
-            "type": asset.type,
-            "base": asset.base,
-            "quote": asset.quote,
-            "source": asset.source,
-            "is_default": asset.is_default,
-        }
-    finally:
-        db.close()
-
-
-@app.post("/api/ohlcv/sync")
-def sync_ohlcv(payload: SyncRequest = None):
-    db = SessionLocal()
-    try:
-        if payload and payload.symbols:
-            assets = db.query(TrackedAsset).filter(TrackedAsset.symbol.in_(payload.symbols)).all()
-            found_symbols = {a.symbol for a in assets}
-            for sym in payload.symbols:
-                if sym not in found_symbols:
-                    new_asset = TrackedAsset(
-                        symbol=sym, type="crypto", base=sym.split("-")[0] if "-" in sym else sym,
-                        quote="USD", source="yfinance", is_default=False
-                    )
-                    db.add(new_asset)
-                    db.commit()
-                    db.refresh(new_asset)
-                    assets.append(new_asset)
-        else:
-            assets = db.query(TrackedAsset).filter(TrackedAsset.is_default == True).all()
-
-        results = []
-        for asset in assets:
-            result = sync_asset_hourly_ohlcv(db, asset)
-            results.append(result)
-
-        return {"results": results}
-    finally:
-        db.close()
+@app.get("/", response_class=HTMLResponse)
+async def serve_react_app():
+    with open(os.path.join("frontend/build", "index.html")) as f:
+        return f.read()
 
 
 @app.get("/{full_path:path}", response_class=HTMLResponse)
@@ -390,5 +66,4 @@ async def catch_all(full_path: str):
 
 if __name__ == "__main__":
     import uvicorn
-
     uvicorn.run(app, host="0.0.0.0", port=8000)

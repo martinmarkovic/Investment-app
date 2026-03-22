@@ -122,6 +122,14 @@ const CompanyPage = () => {
 
   return (
     <div className="company-page">
+      <div style={{
+        display: 'flex', gap: '1rem', padding: '0.6rem 2rem',
+        backgroundColor: '#1a1a1a', borderBottom: '1px solid #333',
+        fontSize: '0.85rem',
+      }}>
+        <Link to="/" style={{ color: '#a0a0a0', textDecoration: 'none' }}>← Home</Link>
+        <Link to="/assets" style={{ color: '#a0a0a0', textDecoration: 'none' }}>Assets ↗</Link>
+      </div>
       <header className="company-header">
         <h1>{companyInfo.FullName} ({ticker})</h1>
         <div className="header-controls">
