@@ -1337,3 +1337,26 @@ label {
 .SearchBar input {
   height: 40px;
 }
+
+/* OHLCV tracked assets section on HomePage */
+.ohlcv-section {
+  padding: 2rem;
+  padding-top: 1rem;
+}
+
+.ohlcv-section-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #a0a0a0;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+.ohlcv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 1rem;
+}

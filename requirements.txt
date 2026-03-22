@@ -37,3 +37,4 @@ urllib3==2.2.3
 uvicorn==0.32.0
 webencodings==0.5.1
 yfinance==0.2.44
+ccxt
